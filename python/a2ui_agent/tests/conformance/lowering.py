@@ -16,12 +16,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import copy
 import json
 import os
 import re
 from typing import Any
+
+import pytest
 
 from a2ui.inference_formats import to_message_dicts
 
@@ -564,6 +566,46 @@ def lower_capabilities(capabilities: Mapping[str, Any]) -> dict[str, Any]:
     return {str(swap_version(k)): copy.deepcopy(v) for k, v in capabilities.items()}
 
 
+def _case_catalog_source(case: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Returns the mapping that holds a case's catalogs: its args, or the case."""
+    args = case.get("args")
+    return args if isinstance(args, Mapping) else case
+
+
+def targets_pre_v1(case: Mapping[str, Any]) -> bool:
+    """Returns True if the case's catalog already targets protocol v0.8 or v0.9.
+
+    Such a case has nothing to lower, so it gets no v0.9-lowered variant.
+    """
+    cat_ver = case_catalog_version(_case_catalog_source(case))
+    return cat_ver in ("0.8", "v0.8", "0.9", "v0.9")
+
+
+def suite_version_params(params: Iterable[Any]) -> list[Any]:
+    """Expands `(suite, case)` params into `(suite, case, version)` params.
+
+    Each case gets one param per entry in SUITE_VERSIONS, except that a case
+    that already targets a pre-1.0 protocol gets only the v1.0 variant. The
+    case's marks carry over and the ids match stacked parametrization.
+    """
+    expanded: list[Any] = []
+    for param in params:
+        suite, case = param.values
+        for version in SUITE_VERSIONS:
+            if version == "v0.9-lowered" and targets_pre_v1(case):
+                continue
+            expanded.append(
+                pytest.param(
+                    suite,
+                    case,
+                    version,
+                    marks=param.marks,
+                    id=f"{param.id}-{version}",
+                )
+            )
+    return expanded
+
+
 def v09_skip_reason(suite: str, case: Mapping[str, Any]) -> str | None:
     """Returns a skip reason if the case cannot run lowered to v0.9, or None."""
     name = str(case.get("name", ""))
@@ -572,10 +614,7 @@ def v09_skip_reason(suite: str, case: Mapping[str, Any]) -> str | None:
     if suite == "agent/multi_catalog_formats.yaml":
         return _ONE_CATALOG_PER_SURFACE
     args = case.get("args")
-    catalog_source = args if isinstance(args, Mapping) else case
-    cat_ver = case_catalog_version(catalog_source)
-    if cat_ver in ("0.8", "v0.8", "0.9", "v0.9"):
-        return f"Case already targets protocol version {cat_ver}."
+    catalog_source = _case_catalog_source(case)
 
     catalogs = catalog_source.get("catalogs")
     formats: list[str] = []
