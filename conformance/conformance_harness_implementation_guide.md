@@ -112,7 +112,7 @@ The `scaling.yaml` suites and `core/message_processor_scaling.yaml` time an oper
 
 ### 5. Executed-case manifest
 
-Every conformance harness records each case it runs or skips so CI can verify that no suite or case was silently dropped. When the `A2UI_CONFORMANCE_MANIFEST_DIR` environment variable is set, the harness appends one JSON Lines record per finished case to `$A2UI_CONFORMANCE_MANIFEST_DIR/<harness>-<suffix>.jsonl` (where `<suffix>` is the process ID or test-file name so parallel runners do not share a file handle). When `A2UI_CONFORMANCE_MANIFEST_DIR` is not set, no manifest files are written.
+Every conformance harness records each case it runs or skips so CI can verify that no suite or case was silently dropped. When the `A2UI_CONFORMANCE_MANIFEST_DIR` environment variable is set, the harness appends one JSON Lines record per finished case to `$A2UI_CONFORMANCE_MANIFEST_DIR/<harness>-<suffix>.jsonl` (where `<suffix>` is the process ID or test-file name so parallel runners do not share a file handle). A file must hold at most one record per case. When a run is split across processes and the variants of one case run in different processes, each process may write a record for the case to its own file; the comparer combines them into one, taking the first of `failed`, `xfailed`, `skipped` without a reason, `passed`, and `skipped` with a reason. When `A2UI_CONFORMANCE_MANIFEST_DIR` is not set, no manifest files are written.
 
 Each line is validated against [executed_case_manifest.schema.json](executed_case_manifest.schema.json):
 

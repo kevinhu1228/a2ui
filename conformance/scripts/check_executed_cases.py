@@ -283,21 +283,66 @@ def _parse_manifest_line(
     )
 
 
+def _status_rank(record: ManifestRecord) -> int:
+    """Ranks a record for `combine_records`; the lowest rank wins."""
+    if record.status == "failed":
+        return 0
+    if record.status == "xfailed":
+        return 1
+    if record.status == "skipped" and not (record.reason and record.reason.strip()):
+        return 2
+    if record.status == "passed":
+        return 3
+    return 4
+
+
+def combine_records(first: ManifestRecord, second: ManifestRecord) -> ManifestRecord:
+    """Combines two records for one case, written by different processes.
+
+    A harness that splits its run across processes (for example, pytest-xdist
+    workers) can run the variants of one case in different processes, so each
+    writes a record for the case. The combined status is the first of
+    `failed`, `xfailed`, `skipped` without a reason, `passed`, and `skipped`
+    with a reason that either record has. When both have the same rank,
+    `first` wins.
+    """
+    return second if _status_rank(second) < _status_rank(first) else first
+
+
 def load_records(manifest_dir: Path, harness: str) -> list[ManifestRecord]:
-    """Loads and schema-validates JSONL manifest records for the given harness."""
+    """Loads and schema-validates JSONL manifest records for the given harness.
+
+    Valid records for the same case in different files are combined with
+    `combine_records`. Repeated records for one case within a single file are
+    kept, so `compare` reports them as duplicates.
+    """
     if not manifest_dir.is_dir():
         return []
     records: list[ManifestRecord] = []
+    # Index in `records` of the first valid record for each case.
+    first_seen: dict[tuple[str, str], int] = {}
     for jsonl_path in sorted(manifest_dir.glob("*.jsonl")):
         lines = jsonl_path.read_text(encoding="utf-8").splitlines()
+        file_keys: set[tuple[str, str]] = set()
         for lineno, raw_line in enumerate(lines, start=1):
             stripped = raw_line.strip()
             if not stripped:
                 continue
             source = f"{jsonl_path.name}:{lineno}"
             parsed = _parse_manifest_line(stripped, source, harness)
-            if parsed is not None:
+            if parsed is None:
+                continue
+            if parsed.error is not None:
                 records.append(parsed)
+                continue
+            key = (parsed.suite, parsed.case)
+            index = first_seen.get(key)
+            if key in file_keys or index is None:
+                first_seen.setdefault(key, len(records))
+                records.append(parsed)
+            else:
+                records[index] = combine_records(records[index], parsed)
+            file_keys.add(key)
     return records
 
 
